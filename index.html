@@ -28,6 +28,13 @@ p{margin:0}
 .np .tx{flex:1}
 .np p{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .prog{height:3px;background:var(--line);border-radius:2px;margin-top:8px;overflow:hidden}.prog i{display:block;height:100%;background:#fff;width:0}
+.seek{-webkit-appearance:none;appearance:none;display:block;width:100%;height:32px;margin:6px 0 0;background:none;--p:0%;touch-action:none;cursor:pointer}
+.seek::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(to right,#fff var(--p),var(--line) var(--p))}
+.seek::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:50%;background:#fff;margin-top:-6px}
+.seek::-moz-range-track{height:4px;border-radius:2px;background:linear-gradient(to right,#fff var(--p),var(--line) var(--p))}
+.seek::-moz-range-thumb{width:16px;height:16px;border:0;border-radius:50%;background:#fff}
+.seek:disabled{opacity:.4;cursor:default}
+.tms{display:flex;justify-content:space-between;font-size:12px;color:var(--mut);font-variant-numeric:tabular-nums;margin-top:-4px}
 .rc{display:flex;gap:12px;align-items:center;margin-top:10px}.rc .tx{flex:1}
 .nav{display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);background:rgba(0,0,0,.3)}
 .nav button{background:none;border-radius:0;font-size:14px;font-weight:500;color:var(--mut);min-height:54px}
@@ -240,28 +247,43 @@ const loadPair=()=>{try{const x=JSON.parse(localStorage.getItem(PK));return x&&/
 const hashC=t=>{let h=0;for(const ch of t)h=(h*31+ch.codePointAt(0))>>>0;const H=h%360/60,x=1-Math.abs(H%2-1),k=[[1,x,0],[x,1,0],[0,1,x],[0,x,1],[x,0,1],[1,0,x]][Math.floor(H)%6];return safe(k.map(v=>40+v*140))};
 const STM={off:'PC에 연결하지 않았어요',wait:'PC를 찾는 중 · 확장 프로그램이 켜져 있는지 확인하세요',lost:'PC와 다시 연결하는 중 · 기록은 계속돼요',moved:'다른 휴대폰에서 연결했어요',gone:'PC에서 보내기를 멈췄어요',no:'연결 코드가 바뀌었어요 · PC의 QR 코드를 다시 찍어 주세요'};
 function rtSet(st){if(RT.st===st)return;const was=RT.st;RT.st=st;UI.si=-1;if(st==='on')toast('PC와 연결됐어요');else if(was==='on'&&st==='lost')toast('PC 연결이 끊겼어요. 다시 연결할게요')}
-function rtClose(st){clearTimeout(RT.tm);const p=RT.peer;RT.peer=RT.conn=RT.call=null;if(p)try{p.destroy()}catch(e){}if(RT.au)RT.au.srcObject=null;RT.np=null;rtSet(st||'off')}
+function rtClose(st){clearTimeout(RT.tm);const p=RT.peer;RT.peer=RT.conn=RT.call=null;if(p)try{p.destroy()}catch(e){}if(RT.au&&RT.au.srcObject)RT.au.srcObject=null;if(st!=='lost'&&st!=='wait'&&st!=='gone')msEnd();RT.np=null;rtSet(st||'off')}
 function rtRetry(st){rtClose(st);RT.tm=setTimeout(rtOpen,3000)}
-function rtPlay(){if(RT.au&&RT.au.srcObject)RT.au.play().then(()=>{RT.need=false}).catch(()=>{if(!RT.need){RT.need=true;toast('화면을 한 번 누르면 소리가 나요')}})}
+// 소리를 1초쯤 모아 일반 음악처럼 재생해요. 화면을 꺼도 이어지고 짧은 끊김을 숨겨요.
+const MSC=window.ManagedMediaSource||window.MediaSource,BUF=1.2;
+const msTypes=()=>MSC?['audio/webm;codecs=opus','audio/mp4;codecs=mp4a.40.2','audio/mp4;codecs=opus'].filter(t=>{try{return MSC.isTypeSupported(t)}catch(e){return false}}):[];
+function rtAu(){if(!RT.au){const a=RT.au=document.createElement('audio');a.setAttribute('playsinline','');a.disableRemotePlayback=true;a.preservesPitch=true;document.body.appendChild(a);a.addEventListener('pause',()=>{if(RT.M&&RT.M.go&&RT.st==='on'){RT.need=true;upSrc()}})}return RT.au}
+function msEnd(){const M=RT.M;RT.M=null;RT.lag=0;RT.need=false;if(M&&RT.au){RT.au.pause();RT.au.removeAttribute('src');RT.au.load();URL.revokeObjectURL(M.url)}}
+function msStart(type){const o=RT.M;if(o&&o.type===type&&o.ms.readyState==='open'&&o.sb){o.q=[];o.fresh=true;return}
+ msEnd();const a=rtAu(),ms=new MSC(),M=RT.M={type,ms,q:[],sb:null,go:false,fresh:false,url:URL.createObjectURL(ms)};
+ ms.addEventListener('sourceopen',()=>{if(RT.M!==M||M.sb)return;const sb=M.sb=ms.addSourceBuffer(type);sb.mode='sequence';sb.addEventListener('updateend',()=>{if(RT.M===M){msFlow(M);msPump(M)}});msPump(M)});a.srcObject=null;a.src=M.url}
+function msPump(M){const sb=M.sb,a=RT.au;if(!sb||sb.updating||!M.q.length||M.ms.readyState!=='open')return;
+ try{if(M.fresh){M.fresh=false;sb.abort()}if(sb.buffered.length&&a.currentTime-sb.buffered.start(0)>30){sb.remove(0,a.currentTime-10);return}sb.appendBuffer(M.q[0]);M.q.shift()}catch(e){if(e.name==='QuotaExceededError'&&sb.buffered.length&&a.currentTime>2)try{sb.remove(0,a.currentTime-1)}catch(x){}else{M.q=[];msEnd();rtRetry('lost')}}}
+function msFlow(M){const b=M.sb.buffered,a=RT.au;if(!b.length)return;const s=b.start(b.length-1),end=b.end(b.length-1);if(a.currentTime<s)a.currentTime=s;let lag=end-a.currentTime;
+ if(lag>4&&M.go&&!a.paused||lag>BUF+.6&&(!M.go||a.paused)){a.currentTime=end-BUF;lag=BUF}
+ if(!M.go&&lag>=BUF){M.go=true;rtPlay()}
+ const rt=a.playbackRate,nr=lag<.45?.93:lag>2.4?1.06:(rt<1&&lag<BUF-.1||rt>1&&lag>BUF+.3)?rt:1;if(M.go&&nr!==rt)a.playbackRate=nr;RT.lag=lag}
+function rtPlay(){if(RT.au&&(RT.au.srcObject||RT.M&&RT.M.go))RT.au.play().then(()=>{if(RT.need){RT.need=false}upSrc()}).catch(e=>{if(e&&e.name==='AbortError')return;RT.need=true;upSrc()})}
+const upSrc=()=>document.querySelectorAll('.js-src').forEach(e=>e.textContent=srcLine());
 const cut=(t,n)=>typeof t==='string'?t.slice(0,n):'';
 function rtNp(m){const t=cut(m.title,300),a=cut(m.artist,300),art=typeof m.art==='string'&&m.art.length<4e5&&/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(m.art)?m.art:'',o=RT.np,same=o&&o.t===t&&o.a===a;
- const n={t,a,playing:!!m.playing,pos:+m.pos||0,dur:+m.dur||0,at:Date.now(),art:art||(same?o.art:''),c:same?o.c:(t?hashC(t):DEFC),url:same?o.url:NOTE};RT.np=n;if(!same)UI.si=-1;
+ const now=Date.now(),hold=same&&o.hold>now&&Math.abs((+m.pos||0)-o.pos)>3,n={t,a,playing:!!m.playing,pos:hold?o.pos+(now-o.at)/1000:+m.pos||0,dur:+m.dur||0,at:now,hold:hold?o.hold:0,stuck:!!(same&&!hold&&m.playing&&o.playing&&+m.pos===o.raw&&now-o.at>1000),raw:+m.pos,art:art||(same?o.art:''),c:same?o.c:(t?hashC(t):DEFC),url:same?o.url:NOTE};RT.np=n;if(!same)UI.si=-1;
  if(art&&(!same||o.art!==art)){const im=new Image();im.onload=()=>{if(RT.np&&RT.np.t===t&&RT.np.a===a){RT.np.c=pick(im);RT.np.url=art;UI.si=-1}};im.src=art}
  upCtl();if('mediaSession' in navigator&&t)try{navigator.mediaSession.metadata=new MediaMetadata({title:t,artist:a,artwork:n.url!==NOTE?[{src:n.url,sizes:'300x300',type:'image/jpeg'}]:[]});navigator.mediaSession.playbackState=n.playing?'playing':'paused'}catch(e){}}
 function rtOpen(){const k=loadPair();if(!k||!pcReal())return;clearTimeout(RT.tm);if(RT.peer)rtClose('wait');rtSet(RT.st==='on'||RT.st==='lost'?'lost':'wait');RT.seen=Date.now();
  let bk;try{bk=JSON.parse(localStorage.getItem('shympyo-broker'))}catch(e){}
  const p=RT.peer=new Peer(bk||{}),mine=()=>RT.peer===p;
  p.on('error',()=>{if(mine())rtRetry(RT.st==='on'?'lost':RT.st)});
- p.on('open',()=>{if(!mine())return;const c=RT.conn=p.connect(k.id,{reliable:true});c.on('open',()=>c.send({t:'auth',key:k.key}));
+ p.on('open',()=>{if(!mine())return;const c=RT.conn=p.connect(k.id,{reliable:true});c.on('open',()=>c.send({t:'auth',key:k.key,types:msTypes()}));
   c.on('close',()=>{if(mine()&&RT.st!=='moved'&&RT.st!=='gone'&&RT.st!=='no')rtRetry('lost')});
-  c.on('data',m=>{if(!mine()||!m||typeof m!=='object')return;RT.seen=Date.now();if(m.t==='ok')rtSet('on');else if(m.t==='np')rtNp(m);else if(m.t==='moved')rtClose('moved');else if(m.t==='no')rtClose('no');else if(m.t==='gone')rtRetry('gone')})});
+  c.on('data',m=>{if(!mine()||!m||typeof m!=='object')return;RT.seen=Date.now();if(m.t==='ok')rtSet('on');else if(m.t==='np')rtNp(m);else if(m.t==='fmt'){if(msTypes().includes(m.type))msStart(m.type)}else if(m.t==='a'){if(RT.M&&m.b){const M=RT.M;M.q.push(m.b instanceof ArrayBuffer?m.b:new Uint8Array(m.b));if(M.q.length>600)M.q.splice(1,300);msPump(M)}}else if(m.t==='moved')rtClose('moved');else if(m.t==='no')rtClose('no');else if(m.t==='gone')rtRetry('gone')})});
  p.on('call',c=>{if(!mine()||c.peer!==k.id){c.close();return}RT.call=c;c.answer(undefined,{sdpTransform:x=>x.replace(/a=fmtp:(\d+) ([^\r\n]*useinbandfec=1[^\r\n]*)/g,'a=fmtp:$1 $2;stereo=1;maxaveragebitrate=192000')});
-  c.on('stream',st=>{if(!RT.au){RT.au=document.createElement('audio');RT.au.setAttribute('playsinline','');document.body.appendChild(RT.au)}if(RT.au.srcObject!==st)RT.au.srcObject=st;rtPlay()})})}
-const rtCtl=c=>{if(RT.conn&&RT.conn.open)RT.conn.send({t:'ctl',c})};
+  c.on('stream',st=>{rtAu();if(RT.au.srcObject!==st)RT.au.srcObject=st;rtPlay()})})}
+const rtCtl=(c,to)=>{if(RT.conn&&RT.conn.open)RT.conn.send({t:'ctl',c,to})};
 function upCtl(){document.querySelectorAll('[data-a=mPlay]').forEach(b=>{const p=paused(),l=p?'재생':'일시정지';if(b.getAttribute('aria-label')===l)return;b.setAttribute('aria-label',l);const w=b.querySelector('svg').getAttribute('width');b.innerHTML=(p?SV.play:SV.pause).replace(/width="\d+" height="\d+"/,`width="${w}" height="${w}"`)})}
 const NOTE='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#2b5a78"/><path d="M40 68V32l28-6v36" fill="none" stroke="#fff" stroke-width="5"/><circle cx="33" cy="68" r="8" fill="#fff"/><circle cx="61" cy="62" r="8" fill="#fff"/></svg>');
 const DEFC=[40,96,140];
-const srcLine=()=>S.src.mode==='phone'?(REAL?'예시 곡이에요 · 실제 음악은 PC 모드에서 나와요':'폰의 음악 앱에서 재생'):offl()?(REAL?STM[RT.st]:'PC와 다시 연결하는 중 · 기록은 계속돼요'):'내 PC에서 재생 · 소리는 폰으로';
+const srcLine=()=>S.src.mode==='phone'?(REAL?'예시 곡이에요 · 실제 음악은 PC 모드에서 나와요':'폰의 음악 앱에서 재생'):offl()?(REAL?STM[RT.st]:'PC와 다시 연결하는 중 · 기록은 계속돼요'):REAL&&RT.need?'화면을 한 번 누르면 소리가 나요':'내 PC에서 재생 · 소리는 폰으로';
 function swapSrc(m){if(S.src.mode===m)return;if(REAL&&m==='phone'){rtCtl('pause');setTimeout(()=>{if(S.src.mode==='phone')rtClose('off')},300)}const now=Date.now();if(S.music.p==null)S.music.p=now;const x=S.src.alt;S.src.alt=S.music;S.music=x;S.src.mode=m;S.src.off=0;UI.sheet=null;save();render();if(pcReal())rtOpen();toast(m==='pc'?'PC 모드로 바꿨어요. 폰 음악은 멈췄어요':'폰 모드로 바꿨어요. PC 음악은 멈췄어요')}
 const eff=now=>S.music.p!=null?S.music.p:now;
 const songIdx=now=>{now=eff(now);const L=S.set.songLen*1000;return ((S.music.base+Math.floor((now-S.music.t0)/L))%N+N)%N};
@@ -295,7 +317,7 @@ function home(){const now=Date.now(),w=S.w,ws=new Date();ws.setHours(0,0,0,0);ws
  const wk=S.hist.filter(h=>h.start>=ws.getTime()),wsets=wk.flatMap(h=>h.sets);
  return `<div class="scr"><div class="scroll">
  <div class="mhead"><h1>쉼표</h1><span class="sm mut">시연판</span></div>
- <div class="card" style="margin-top:16px"><div class="seg" role="group" aria-label="음원 모드">${[['phone','폰 모드'],['pc','PC 모드']].map(([m,l])=>`<button data-a="src" data-v="${m}" class="${S.src.mode===m?'on':''}" aria-pressed="${S.src.mode===m}">${l}</button>`).join('')}</div><div class="np"><img class="js-cov" alt=""><div class="tx"><p class="js-st b"></p><p class="js-sa sm mut"></p><div class="prog"><i class="js-prog"></i></div></div></div>${ctl()}<p class="js-src sm mut src"></p></div>
+ <div class="card" style="margin-top:16px"><div class="seg" role="group" aria-label="음원 모드">${[['phone','폰 모드'],['pc','PC 모드']].map(([m,l])=>`<button data-a="src" data-v="${m}" class="${S.src.mode===m?'on':''}" aria-pressed="${S.src.mode===m}">${l}</button>`).join('')}</div><div class="np"><img class="js-cov" alt=""><div class="tx"><p class="js-st b"></p><p class="js-sa sm mut"></p></div></div><input type="range" class="seek" id="seek" min="0" max="1000" step="1" value="0" aria-label="재생 위치"><div class="tms"><span id="t0"></span><span id="t1"></span></div>${ctl()}<p class="js-src sm mut src"></p></div>
  ${w?`<button class="pri" data-a="resume" style="width:100%;margin-top:12px;min-height:52px">진행 중인 운동 이어서 하기 · ${w.sets.length}세트</button>`:''}
  <h2>내 루틴</h2>
  ${S.routines.length?S.routines.map(R=>{const last=[...S.hist].reverse().find(h=>h.name===R.name);const tm=R.items.reduce((x,it)=>x+exTime(it).s,0);return `<div class="card rc"><button class="tx rlink" data-a="rOpen" data-v="${R.id}"><p class="b">${esc(R.name)} <span class="mut">›</span></p><p class="sm mut">${R.items.map(i=>esc(i.ex)).join(' · ')}</p><p class="sm mut" style="margin-top:4px">${last?ago(last.start):'아직 안 했어요'} · 약 ${mins(tm)}분</p></button><button class="pri" data-a="startR" data-v="${R.id}">시작</button></div>`}).join(''):'<p class="mut">저장된 루틴이 없어요. 루틴 만들기로 첫 루틴을 만들어 보세요.</p>'}
@@ -516,9 +538,14 @@ function mqCheck(){document.querySelectorAll('.mqb').forEach(e=>{const sp=e.firs
  if(e._a){e._a.cancel();e._a=null}const d=sw-w+6;if(w<=0||d<=8||!sp.animate)return;
  const move=Math.max(1200,d/30*1000),h1=1600,h2=1200,T=h1+move+h2,x=`translateX(${-d}px)`;
  e._a=sp.animate([{transform:'translateX(0)',offset:0},{transform:'translateX(0)',offset:h1/T},{transform:x,offset:(h1+move)/T},{transform:x,offset:1}],{duration:T,iterations:Infinity,easing:'linear'})})}
-const rtPos=()=>{const n=RT.np;return n&&n.dur>0?Math.min(100,(n.pos+(n.playing?(Date.now()-n.at)/1000:0))/n.dur*100):0};
+const rtPos=()=>{const n=RT.np;return n&&n.dur>0?Math.max(0,Math.min(n.dur,n.pos+(n.playing&&!n.stuck?(Date.now()-n.at)/1000:0)-(RT.lag||0))):0};
+function upSeek(pos,dur){const e=$('#seek');if(!e)return;const off=offl()||!(dur>0);if(e.disabled!==off)e.disabled=off;if(off){pos=0;dur=0}
+ if(UI.drag&&!off)pos=e.value/1000*dur;else e.value=dur?Math.round(pos/dur*1000):0;e.style.setProperty('--p',e.value/10+'%');const a=mmss(Math.floor(pos)),b=dur?mmss(Math.floor(dur)):'';
+ if($('#t0').textContent!==a){$('#t0').textContent=a;e.setAttribute('aria-valuetext',a+(b?' / '+b:''))}if($('#t1').textContent!==b)$('#t1').textContent=b}
+function seekTo(q){const now=Date.now();if(offl())return;if(pcReal()){const n=RT.np;if(!n||!n.dur)return;n.pos=q*n.dur+(RT.lag||0);n.at=now;n.hold=now+1500;rtCtl('seek',q*n.dur)}
+ else{const L=S.set.songLen*1000,i=songIdx(now),pz=S.music.p!=null;S.music={base:i,t0:now-Math.min(.995,q)*L,p:pz?now:null};save()}tick()}
 function tick(){const now=Date.now(),w=S.w;if(pcReal()&&RT.peer&&now-RT.seen>(RT.st==='on'?8000:15000))rtRetry(RT.st==='on'?'lost':RT.st);if(S.src.off&&now>S.src.off){S.src.off=0;save();toast('PC와 다시 연결됐어요')}applySong(now);mqCheck();
- const L=S.set.songLen*1000,p=(((eff(now)-S.music.t0)%L)+L)%L/L;document.querySelectorAll('.js-prog').forEach(e=>e.style.width=(offl()?0:pcReal()?rtPos():p*100).toFixed(1)+'%');
+ const L=S.set.songLen*1000,p=(((eff(now)-S.music.t0)%L)+L)%L/L;upSeek(pcReal()?rtPos():p*L/1000,pcReal()?(RT.np?RT.np.dur:0):L/1000);
  if(w&&w.rest){if(now>=w.rest.end){if(S.view==='work')endRest(true);else{w.restEnd=w.rest.end;w.rest=null;save();chime();toast('휴식이 끝났어요')}return}
   if(S.view==='work'){const st=$('#stage'),f=$('#fill'),c=$('#clock');
    if(st&&f){const H=st.clientHeight,q=(w.rest.end-now)/Math.max(1,w.rest.end-w.rest.from);f.style.height=(UI.endH+(H-UI.endH)*Math.min(1,q))+'px'}
@@ -628,7 +655,7 @@ const A={
 };
 
 V.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;if(b.dataset.a==='bg'){if(e.target===b){UI.sheet=null;render()}return}const f=A[b.dataset.a];if(f)f(b.dataset.v,b)});
-V.addEventListener('input',e=>{const t=e.target;
+V.addEventListener('input',e=>{const t=e.target;if(t.id==='seek'){UI.drag=true;tick();return}
  if(t.id==='iw'||t.id==='ir'){setVal(t.id==='iw'?'w':'r',t.value,true);t.classList.remove('bad');const u=$('#up');if(u)u.remove()}
  else if(/^ri-(sets|w|r|rest)$/.test(t.id))UI.sheet[t.id.slice(3)]=t.value;
  else if(t.id==='rn')UI.sheet.name=t.value;
@@ -639,7 +666,7 @@ V.addEventListener('input',e=>{const t=e.target;
  else if(t.id==='bkt')UI.sheet.txt=t.value});
 const gpt=e=>{const t=e.target.closest&&e.target.closest('[data-g]');if(t)gSel(+t.dataset.g)};
 V.addEventListener('pointerover',gpt);V.addEventListener('click',gpt);
-V.addEventListener('change',e=>{const t=e.target;if(t.id==='gsel'){UI.gex=t.value;const y=$('#sscroll').scrollTop;render();$('#sscroll').scrollTop=y;return}
+V.addEventListener('change',e=>{const t=e.target;if(t.id==='seek'){const q=t.value/1000;UI.drag=false;seekTo(q);return}if(t.id==='gsel'){UI.gex=t.value;const y=$('#sscroll').scrollTop;render();$('#sscroll').scrollTop=y;return}
  if(t.id==='iw'||t.id==='ir'){if(t.value!=='')setVal(t.id==='iw'?'w':'r',t.value)}
  else if(/^d-(sets|w|r)-\d+$/.test(t.id)){const [,k,i]=t.id.split('-'),it=S.draft.items[+i];it[k]=dclamp(k,t.value);t.value=it[k];save()}
  else if(t.dataset.sy){UI.sheet.ck[t.dataset.sy]=t.checked}
@@ -655,7 +682,7 @@ function boot(d){S=(d&&d.S)||load();if(!S||!S.set||!Array.isArray(S.hist))S=fres
  if(S.w&&!S.w.rest){const last=S.w.sets.length?S.w.sets[S.w.sets.length-1].at:S.w.start;if(Date.now()-last>3*36e5){S.view='work';UI.sheet={type:'stale'}}}
  if(REAL){const m=/^#pair=(swp[0-9a-f]{32})\.([0-9a-f]{32})$/.exec(location.hash);if(m){try{localStorage.setItem(PK,JSON.stringify({id:m[1],key:m[2]}))}catch(e){}history.replaceState(null,'',location.pathname);if(!S.w)S.view='home';if(S.src.mode==='phone')swapSrc('pc')}
   S.src.paired=!!loadPair();if(!S.src.paired&&S.src.mode==='pc')swapSrc('phone');save();if(pcReal()&&!RT.peer)rtOpen();
-  if('mediaSession' in navigator)[['play','toggle'],['pause','toggle'],['previoustrack','prev'],['nexttrack','next']].forEach(([k,c])=>{try{navigator.mediaSession.setActionHandler(k,()=>{if(pcReal())rtCtl(c)})}catch(e){}})}
+  if('mediaSession' in navigator)[['play','play'],['pause','pause'],['previoustrack','prev'],['nexttrack','next']].forEach(([k,c])=>{try{navigator.mediaSession.setActionHandler(k,()=>{if(pcReal()){rtCtl(c);if(c==='play')rtPlay()}})}catch(e){}});try{navigator.mediaSession.setActionHandler('seekto',d=>{if(pcReal()&&RT.np&&RT.np.dur&&d.seekTime>=0)seekTo(Math.min(1,d.seekTime/RT.np.dur))})}catch(e){}}
  render();setInterval(tick,200);
  try{window.claude&&window.claude.hot&&window.claude.hot.snapshot(()=>({S}))}catch(e){}}
 try{const h=window.claude&&window.claude.hot;h&&h.ready?h.ready(boot):boot(h&&h.data||{})}catch(e){boot({})}
