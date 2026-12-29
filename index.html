@@ -249,25 +249,28 @@ const STM={off:'PC에 연결하지 않았어요',wait:'PC를 찾는 중 · 확�
 function rtSet(st){if(RT.st===st)return;const was=RT.st;RT.st=st;UI.si=-1;if(st==='on')toast('PC와 연결됐어요');else if(was==='on'&&st==='lost')toast('PC 연결이 끊겼어요. 다시 연결할게요')}
 function rtClose(st){clearTimeout(RT.tm);const p=RT.peer;RT.peer=RT.conn=RT.call=null;if(p)try{p.destroy()}catch(e){}if(RT.au&&RT.au.srcObject)RT.au.srcObject=null;if(st!=='lost'&&st!=='wait'&&st!=='gone')msEnd();RT.np=null;rtSet(st||'off')}
 function rtRetry(st){rtClose(st);RT.tm=setTimeout(rtOpen,3000)}
-// 소리를 1초쯤 모아 일반 음악처럼 재생해요. 화면을 꺼도 이어지고 짧은 끊김을 숨겨요.
-const MSC=window.ManagedMediaSource||window.MediaSource,BUF=1.2;
-const msTypes=()=>MSC?['audio/webm;codecs=opus','audio/mp4;codecs=mp4a.40.2','audio/mp4;codecs=opus'].filter(t=>{try{return MSC.isTypeSupported(t)}catch(e){return false}}):[];
+// 소리를 조금 모아 일반 음악처럼 재생해요. 화면을 꺼도 이어지고 짧은 끊김을 숨겨요.
+const MSC=window.ManagedMediaSource||window.MediaSource,buf=()=>S.set.buf||.5;
+const msTypes=()=>MSC&&buf()>.3?['audio/webm;codecs=opus','audio/mp4;codecs=mp4a.40.2','audio/mp4;codecs=opus'].filter(t=>{try{return MSC.isTypeSupported(t)}catch(e){return false}}):[];
 function rtAu(){if(!RT.au){const a=RT.au=document.createElement('audio');a.setAttribute('playsinline','');a.disableRemotePlayback=true;a.preservesPitch=true;document.body.appendChild(a);a.addEventListener('pause',()=>{if(RT.M&&RT.M.go&&RT.st==='on'){RT.need=true;upSrc()}})}return RT.au}
-function msEnd(){const M=RT.M;RT.M=null;RT.lag=0;RT.need=false;if(M&&RT.au){RT.au.pause();RT.au.removeAttribute('src');RT.au.load();URL.revokeObjectURL(M.url)}}
+function msEnd(){const M=RT.M;RT.M=null;RT.hush=null;if(RT.au)RT.au.muted=false;RT.lag=0;RT.need=false;if(M&&RT.au){RT.au.pause();RT.au.removeAttribute('src');RT.au.load();URL.revokeObjectURL(M.url)}}
 function msStart(type){const o=RT.M;if(o&&o.type===type&&o.ms.readyState==='open'&&o.sb){o.q=[];o.fresh=true;return}
  msEnd();const a=rtAu(),ms=new MSC(),M=RT.M={type,ms,q:[],sb:null,go:false,fresh:false,url:URL.createObjectURL(ms)};
  ms.addEventListener('sourceopen',()=>{if(RT.M!==M||M.sb)return;const sb=M.sb=ms.addSourceBuffer(type);sb.mode='sequence';sb.addEventListener('updateend',()=>{if(RT.M===M){msFlow(M);msPump(M)}});msPump(M)});a.srcObject=null;a.src=M.url}
 function msPump(M){const sb=M.sb,a=RT.au;if(!sb||sb.updating||!M.q.length||M.ms.readyState!=='open')return;
  try{if(M.fresh){M.fresh=false;sb.abort()}if(sb.buffered.length&&a.currentTime-sb.buffered.start(0)>30){sb.remove(0,a.currentTime-10);return}sb.appendBuffer(M.q[0]);M.q.shift()}catch(e){if(e.name==='QuotaExceededError'&&sb.buffered.length&&a.currentTime>2)try{sb.remove(0,a.currentTime-1)}catch(x){}else{M.q=[];msEnd();rtRetry('lost')}}}
 function msFlow(M){const b=M.sb.buffered,a=RT.au;if(!b.length)return;const s=b.start(b.length-1),end=b.end(b.length-1);if(a.currentTime<s)a.currentTime=s;let lag=end-a.currentTime;
- if(lag>4&&M.go&&!a.paused||lag>BUF+.6&&(!M.go||a.paused)){a.currentTime=end-BUF;lag=BUF}
- if(!M.go&&lag>=BUF){M.go=true;rtPlay()}
- const rt=a.playbackRate,nr=lag<.45?.93:lag>2.4?1.06:(rt<1&&lag<BUF-.1||rt>1&&lag>BUF+.3)?rt:1;if(M.go&&nr!==rt)a.playbackRate=nr;RT.lag=lag}
+ const B=buf();if(lag>B+1.8&&M.go&&!a.paused||lag>B+.4&&(!M.go||a.paused)){a.currentTime=end-B;lag=B}
+ if(!M.go&&lag>=B){M.go=true;rtPlay()}
+ const rt=a.playbackRate,nr=lag<B*.35?.93:lag>B+.5?1.06:(rt<1&&lag<B-.1||rt>1&&lag>B+.12)?rt:1;if(M.go&&nr!==rt)a.playbackRate=nr;RT.lag=lag;const h=RT.hush;if(h&&(h.mark&&a.currentTime>=h.mark||Date.now()-h.at>2500)){RT.hush=null;a.muted=false}}
+// 버튼을 누르면 모아 둔 이전 소리를 바로 가리고, 새 소리가 도착하면 다시 켜요.
+function hush(){const M=RT.M;if(!M||!M.go||!RT.au||document.hidden||!(RT.np&&RT.np.playing))return;RT.au.muted=true;RT.hush={at:Date.now(),mark:0}}
+function hushMark(){const h=RT.hush,M=RT.M;if(h&&!h.mark&&M&&M.sb&&M.sb.buffered.length)h.mark=M.sb.buffered.end(M.sb.buffered.length-1)+.2}
 function rtPlay(){if(RT.au&&(RT.au.srcObject||RT.M&&RT.M.go))RT.au.play().then(()=>{if(RT.need){RT.need=false}upSrc()}).catch(e=>{if(e&&e.name==='AbortError')return;RT.need=true;upSrc()})}
 const upSrc=()=>document.querySelectorAll('.js-src').forEach(e=>e.textContent=srcLine());
 const cut=(t,n)=>typeof t==='string'?t.slice(0,n):'';
 function rtNp(m){const t=cut(m.title,300),a=cut(m.artist,300),art=typeof m.art==='string'&&m.art.length<4e5&&/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(m.art)?m.art:'',o=RT.np,same=o&&o.t===t&&o.a===a;
- const now=Date.now(),hold=same&&o.hold>now&&Math.abs((+m.pos||0)-o.pos)>3,n={t,a,playing:!!m.playing,pos:hold?o.pos+(now-o.at)/1000:+m.pos||0,dur:+m.dur||0,at:now,hold:hold?o.hold:0,stuck:!!(same&&!hold&&m.playing&&o.playing&&+m.pos===o.raw&&now-o.at>1000),raw:+m.pos,art:art||(same?o.art:''),c:same?o.c:(t?hashC(t):DEFC),url:same?o.url:NOTE};RT.np=n;if(!same)UI.si=-1;
+ const now=Date.now(),hold=same&&o.hold>now&&Math.abs((+m.pos||0)-o.pos)>3,n={t,a,playing:!!m.playing,pos:hold?o.pos+(now-o.at)/1000:+m.pos||0,dur:+m.dur||0,at:now,hold:hold?o.hold:0,stuck:!!(same&&!hold&&m.playing&&o.playing&&+m.pos===o.raw&&now-o.at>1000),raw:+m.pos,art:art||(same?o.art:''),c:same?o.c:(t?hashC(t):DEFC),url:same?o.url:NOTE};if(o&&(!same||o.playing!==n.playing||Math.abs(n.raw-(o.raw+(now-o.rat)/1000))>1.5))hushMark();n.rat=now;RT.np=n;if(!same)UI.si=-1;
  if(art&&(!same||o.art!==art)){const im=new Image();im.onload=()=>{if(RT.np&&RT.np.t===t&&RT.np.a===a){RT.np.c=pick(im);RT.np.url=art;UI.si=-1}};im.src=art}
  upCtl();if('mediaSession' in navigator&&t)try{navigator.mediaSession.metadata=new MediaMetadata({title:t,artist:a,artwork:n.url!==NOTE?[{src:n.url,sizes:'300x300',type:'image/jpeg'}]:[]});navigator.mediaSession.playbackState=n.playing?'playing':'paused'}catch(e){}}
 function rtOpen(){const k=loadPair();if(!k||!pcReal())return;clearTimeout(RT.tm);if(RT.peer)rtClose('wait');rtSet(RT.st==='on'||RT.st==='lost'?'lost':'wait');RT.seen=Date.now();
@@ -475,6 +478,7 @@ function settings(){const s=S.set;
  <label class="tog"><span>휴식 종료 소리</span><input type="checkbox" data-k="sound"${s.sound?' checked':''}></label>
  <p class="sm mut" style="margin-top:8px">종목별 휴식 시간은 세트 화면의 ‘휴식’ 버튼에서 바꿔요. 워치 진동과 템포 진동은 앱 버전에서 지원해요.</p>
  <h2>PC 연결</h2>
+ ${REAL?`<label class="tog"><span>소리 딜레이<br><span class="sm mut">짧을수록 반응이 빠르고, 길수록 덜 끊겨요</span></span><select data-k="buf">${[[.2,'0.2초'],[.5,'0.5초'],[1.2,'1.2초']].map(([v,l])=>`<option value="${v}"${buf()===v?' selected':''}>${l}</option>`).join('')}</select></label><div style="height:12px"></div>`:''}
  ${S.src.paired?`<p class="sm mut">연결된 기기 · 내 PC${REAL?'':'(예시)'}</p><div class="row" style="margin-top:10px">${REAL?'':`<button data-a="pcOff"${S.src.mode==='pc'?'':' disabled style="opacity:.4"'}>연결 끊김 해보기</button>`}<button data-a="pcDel">연결 해제</button></div>${REAL||S.src.mode==='pc'?'':'<p class="sm mut" style="margin-top:8px">연결 끊김은 PC 모드일 때 해볼 수 있어요.</p>'}`:'<p class="sm mut">아직 연결한 PC가 없어요. 홈에서 PC 모드를 누르면 연결할 수 있어요.</p>'}
  <h2>예시 곡</h2>
  <label class="tog"><span>곡이 바뀌는 간격</span><select data-k="songLen">${[20,35,60].map(v=>`<option value="${v}"${s.songLen===v?' selected':''}>${v}초</option>`).join('')}</select></label>
@@ -542,7 +546,7 @@ const rtPos=()=>{const n=RT.np;return n&&n.dur>0?Math.max(0,Math.min(n.dur,n.pos
 function upSeek(pos,dur){const e=$('#seek');if(!e)return;const off=offl()||!(dur>0);if(e.disabled!==off)e.disabled=off;if(off){pos=0;dur=0}
  if(UI.drag&&!off)pos=e.value/1000*dur;else e.value=dur?Math.round(pos/dur*1000):0;e.style.setProperty('--p',e.value/10+'%');const a=mmss(Math.floor(pos)),b=dur?mmss(Math.floor(dur)):'';
  if($('#t0').textContent!==a){$('#t0').textContent=a;e.setAttribute('aria-valuetext',a+(b?' / '+b:''))}if($('#t1').textContent!==b)$('#t1').textContent=b}
-function seekTo(q){const now=Date.now();if(offl())return;if(pcReal()){const n=RT.np;if(!n||!n.dur)return;n.pos=q*n.dur+(RT.lag||0);n.at=now;n.hold=now+1500;rtCtl('seek',q*n.dur)}
+function seekTo(q){const now=Date.now();if(offl())return;if(pcReal()){const n=RT.np;if(!n||!n.dur)return;n.pos=q*n.dur+(RT.lag||0);n.at=now;n.hold=now+1500;hush();rtCtl('seek',q*n.dur)}
  else{const L=S.set.songLen*1000,i=songIdx(now),pz=S.music.p!=null;S.music={base:i,t0:now-Math.min(.995,q)*L,p:pz?now:null};save()}tick()}
 function tick(){const now=Date.now(),w=S.w;if(pcReal()&&RT.peer&&now-RT.seen>(RT.st==='on'?8000:15000))rtRetry(RT.st==='on'?'lost':RT.st);if(S.src.off&&now>S.src.off){S.src.off=0;save();toast('PC와 다시 연결됐어요')}applySong(now);mqCheck();
  const L=S.set.songLen*1000,p=(((eff(now)-S.music.t0)%L)+L)%L/L;upSeek(pcReal()?rtPos():p*L/1000,pcReal()?(RT.np?RT.np.dur:0):L/1000);
@@ -612,9 +616,9 @@ const A={
  pairGo:()=>{S.src.paired=true;swapSrc('pc')},
  pcOff:()=>{S.src.off=Date.now()+20000;go('home');toast('20초 동안 연결을 끊어 볼게요')},
  pcDel:()=>{const pc=S.src.mode==='pc';S.src.paired=false;if(REAL)try{localStorage.removeItem(PK)}catch(e){}if(pc)swapSrc('phone');else{save();render();toast('PC 연결을 해제했어요')}},
- mPrev:()=>{if(offl())return;if(pcReal()){rtCtl('prev');return}const now=Date.now(),pz=S.music.p!=null;S.music={base:songIdx(now)-1,t0:now,p:null};save();render()},
- mNext:()=>{if(offl())return;if(pcReal()){rtCtl('next');return}const now=Date.now(),pz=S.music.p!=null;S.music={base:songIdx(now)+1,t0:now,p:null};save();render()},
- mPlay:()=>{if(offl())return;if(pcReal()){rtCtl('toggle');return}const now=Date.now(),m=S.music;if(m.p!=null){m.t0+=now-m.p;m.p=null}else m.p=now;save();render()},
+ mPrev:()=>{if(offl())return;if(pcReal()){hush();rtCtl('prev');return}const now=Date.now(),pz=S.music.p!=null;S.music={base:songIdx(now)-1,t0:now,p:null};save();render()},
+ mNext:()=>{if(offl())return;if(pcReal()){hush();rtCtl('next');return}const now=Date.now(),pz=S.music.p!=null;S.music={base:songIdx(now)+1,t0:now,p:null};save();render()},
+ mPlay:()=>{if(offl())return;if(pcReal()){hush();rtCtl('toggle');return}const now=Date.now(),m=S.music;if(m.p!=null){m.t0+=now-m.p;m.p=null}else m.p=now;save();render()},
  nextSong:()=>{const now=Date.now();S.music={base:songIdx(now)+1,t0:now};save();tick()},
  st:v=>{const [k,d]=v.split(':'),c=+S.w.val[k]||0;setVal(k,c+ +d);const u=$('#up');if(u)u.remove()},
  done:complete,
@@ -670,10 +674,10 @@ V.addEventListener('change',e=>{const t=e.target;if(t.id==='seek'){const q=t.val
  if(t.id==='iw'||t.id==='ir'){if(t.value!=='')setVal(t.id==='iw'?'w':'r',t.value)}
  else if(/^d-(sets|w|r)-\d+$/.test(t.id)){const [,k,i]=t.id.split('-'),it=S.draft.items[+i];it[k]=dclamp(k,t.value);t.value=it[k];save()}
  else if(t.dataset.sy){UI.sheet.ck[t.dataset.sy]=t.checked}
- else if(t.dataset.k){const k=t.dataset.k;if(k==='songLen'){const now=Date.now(),i=songIdx(now);S.set.songLen=+t.value;S.music={base:i,t0:now}}else S.set[k]=t.checked;save()}});
+ else if(t.dataset.k){const k=t.dataset.k;if(k==='buf'){S.set.buf=+t.value;if(pcReal()){rtClose('off');rtOpen()}}else if(k==='songLen'){const now=Date.now(),i=songIdx(now);S.set.songLen=+t.value;S.music={base:i,t0:now}}else S.set[k]=t.checked;save()}});
 V.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.tagName==='INPUT'){if(e.target.id==='q'){const f=$('#plist [data-a="pick"]');if(f)f.click()}else e.target.blur()}});
 document.addEventListener('pointerdown',()=>{if(RT.need)rtPlay();try{if(!ac)ac=new (window.AudioContext||window.webkitAudioContext)();else if(ac.state==='suspended')ac.resume()}catch(e){}if(S&&S.w)wake()},{passive:true});
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)tick()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){tick();if(S&&S.w)wake()}});
 addEventListener('resize',()=>{if(S&&(S.view==='work'||S.view==='stats'&&V.clientWidth!==UI.vw)){UI.vw=V.clientWidth;render()}});
 
 function boot(d){S=(d&&d.S)||load();if(!S||!S.set||!Array.isArray(S.hist))S=fresh();if(!S.src)S.src=srcDef();
